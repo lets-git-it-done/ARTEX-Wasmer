@@ -1,0 +1,41 @@
+--- a/tool/pty_other.go
++++ b/tool/pty_other.go
+@@ -1,4 +1,4 @@
+-//go:build windows
++//go:build windows || wasip1
+ 
+ package tool
+ 
+--- a/tool/pty_unix.go
++++ b/tool/pty_unix.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !wasip1
+ 
+ package tool
+ 
+--- a/tool/task_unix.go
++++ b/tool/task_unix.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !wasip1
+ 
+ package tool
+ 
+--- /dev/null
++++ b/tool/task_wasip1.go
+@@ -0,0 +1,14 @@
++//go:build wasip1
++
++package tool
++
++import (
++	"os"
++	"os/exec"
++)
++
++// WASI/WASIX has no process groups: the child runs as is and only the lone
++// process is killed.
++func setDetached(cmd *exec.Cmd) {}
++
++func treeKill(p *os.Process) { _ = p.Kill() }

@@ -1,0 +1,25 @@
+# Wasmer package for the ARTEX panel (see docs/wasmer.md).
+#
+# Build dist/wasmer/artex.wasm first with wasmer/build.sh (WASIX Go toolchain),
+# then `wasmer deploy` uses this manifest together with app.yaml.
+[package]
+description = "ARTEX panel (Go server with the embedded web UI) compiled to WASIX"
+license-file = "LICENSE"
+entrypoint = "artex"
+
+[[module]]
+name = "artex"
+source = "dist/wasmer/artex.wasm"
+abi = "wasi"
+
+[module.interfaces]
+wasi = "0.1.0-unstable"
+
+[[command]]
+name = "artex"
+module = "artex"
+runner = "wasi"
+
+# Built-in skills, read-only at /app/skills (ARTEX_SKILL_DIR in app.yaml).
+[fs]
+"/app/skills" = "skills"

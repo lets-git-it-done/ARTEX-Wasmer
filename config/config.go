@@ -201,6 +201,9 @@ func PostgresDSN() (dsn, source string, err error) {
 	if d, ok, err := postgresDSNFromEnv(); ok || err != nil {
 		return d, "environment variables ARTEX_PG_HOST/USER/PASSWORD/DBNAME", err
 	}
+	if d, ok, err := wasmerDSNFromEnv(); ok || err != nil {
+		return d, "Wasmer managed database (ARTEX_PG_WASMER_DB=1, DB_HOST/DB_PORT/DB_NAME/DB_USERNAME/DB_PASSWORD)", err
+	}
 	c, err := Load()
 	if err != nil {
 		return "", "", err
@@ -238,6 +241,38 @@ func postgresDSNFromEnv() (dsn string, ok bool, err error) {
 	}
 	return Database{
 		Host: host, Port: port, User: user, Password: password, DBName: dbname, SSLMode: ssl,
+	}.buildDSN(), true, nil
+}
+
+// wasmerDSNFromEnv reads the connection Wasmer Edge injects into an app whose
+// app.yaml asks for a managed database (capabilities.database.engine: postgres):
+// DB_HOST, DB_PORT, DB_NAME, DB_USERNAME and DB_PASSWORD. Those names are generic,
+// so they are read only when ARTEX_PG_WASMER_DB=1 opts in (the Wasmer app.yaml
+// sets it); ok is false otherwise. Wasmer's database requires TLS, so sslmode is
+// require. See docs/wasmer.md.
+func wasmerDSNFromEnv() (dsn string, ok bool, err error) {
+	if strings.TrimSpace(os.Getenv("ARTEX_PG_WASMER_DB")) != "1" {
+		return "", false, nil
+	}
+	host := strings.TrimSpace(os.Getenv("DB_HOST"))
+	if host == "" {
+		return "", true, fmt.Errorf("ARTEX_PG_WASMER_DB=1 but DB_HOST is not set: add capabilities.database.engine: postgres to app.yaml so Wasmer provisions the database")
+	}
+	port := 0
+	if portStr := strings.TrimSpace(os.Getenv("DB_PORT")); portStr != "" {
+		n, convErr := strconv.Atoi(portStr)
+		if convErr != nil || n <= 0 || n > 65535 {
+			return "", true, fmt.Errorf("DB_PORT %q is not a TCP port", portStr)
+		}
+		port = n
+	}
+	return Database{
+		Host:     host,
+		Port:     port,
+		User:     strings.TrimSpace(os.Getenv("DB_USERNAME")),
+		Password: os.Getenv("DB_PASSWORD"),
+		DBName:   strings.TrimSpace(os.Getenv("DB_NAME")),
+		SSLMode:  "require",
 	}.buildDSN(), true, nil
 }
 

@@ -1,0 +1,101 @@
+name: wasmer
+
+# The Wasmer Edge build of the panel (docs/wasmer.md).
+#  - wasi-compile: on every change, compile the whole program for GOOS=wasip1 with
+#    the stock toolchain, so a change that breaks the WASI build fails here.
+#  - build / deploy: on a manual run, build the WASIX toolchain and artex.wasm,
+#    and optionally run `wasmer deploy` (needs the WASMER_TOKEN secret and the
+#    WASMER_OWNER variable).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Deploy to Wasmer Edge after the build"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # wasix-org/go, branch wasix-cgo-1.27.0. go.mod needs Go 1.26.11; the fork's
+  # tagged releases are 1.25.5. Bump deliberately.
+  GO_WASIX_REPO: https://github.com/wasix-org/go
+  GO_WASIX_COMMIT: d20fafc3fbda8a4973149d51a45b0c69ea10a123
+  WASMER_CLI_VERSION: v7.6.0
+
+jobs:
+  wasi-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Compile for wasip1 (stock toolchain, placeholder UI)
+        run: |
+          mkdir -p server/webui/dist
+          echo '<!doctype html><title>ARTEX</title>' > server/webui/dist/index.html
+          ARTEX_SKIP_FRONTEND=1 ARTEX_WASM_OUTPUT="$RUNNER_TEMP/artex.wasm" wasmer/build.sh
+
+  build:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the WASIX Go toolchain
+        run: |
+          dir="$RUNNER_TEMP/go-wasix"
+          git init -q "$dir"
+          git -C "$dir" fetch -q --depth 1 "$GO_WASIX_REPO" "$GO_WASIX_COMMIT"
+          git -C "$dir" checkout -q FETCH_HEAD
+          test "$(git -C "$dir" rev-parse HEAD)" = "$GO_WASIX_COMMIT"
+          (cd "$dir/src" && GOTOOLCHAIN=local GOROOT_BOOTSTRAP="$(go env GOROOT)" ./make.bash)
+          echo "GO=$dir/bin/go" >> "$GITHUB_ENV"
+      - name: Build artex.wasm
+        run: GOTOOLCHAIN=local ARTEX_BUILD_VERSION="${GITHUB_REF_NAME}" wasmer/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: artex-wasm
+          path: dist/wasmer/artex.wasm
+          if-no-files-found: error
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment: wasmer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: artex-wasm
+          path: dist/wasmer
+      - name: Install the Wasmer CLI
+        run: |
+          curl -sSfL https://get.wasmer.io | sh -s "$WASMER_CLI_VERSION"
+          echo "$HOME/.wasmer/bin" >> "$GITHUB_PATH"
+      - name: Deploy
+        env:
+          WASMER_TOKEN: ${{ secrets.WASMER_TOKEN }}
+          WASMER_OWNER: ${{ vars.WASMER_OWNER }}
+        run: |
+          test -n "$WASMER_TOKEN" || { echo "::error::Set the WASMER_TOKEN secret (docs/wasmer.md)"; exit 1; }
+          test -n "$WASMER_OWNER" || { echo "::error::Set the WASMER_OWNER variable (docs/wasmer.md)"; exit 1; }
+          wasmer deploy --non-interactive --owner "$WASMER_OWNER"
