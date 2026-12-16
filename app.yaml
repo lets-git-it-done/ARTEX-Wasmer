@@ -1,0 +1,52 @@
+# Wasmer Edge app for the ARTEX panel. Read docs/wasmer.md before deploying:
+# it lists what runs on Wasmer and what does not.
+kind: wasmer.io/App.v0
+# Pick a name that is free on Wasmer, or let `wasmer deploy` ask for one.
+name: artex
+package: .
+
+cli_args:
+  - -addr=0.0.0.0:8080
+  - -data=/app/data
+  # No recording MITM proxy: Wasmer Edge routes HTTP to one port only.
+  - -proxy=
+  # WASIX has no users to drop to.
+  - -exec-uid=-1
+
+env:
+  # Managed PostgreSQL (capabilities.database below): Wasmer injects DB_HOST,
+  # DB_PORT, DB_NAME, DB_USERNAME and DB_PASSWORD; this switch makes ARTEX read
+  # them (config/config.go, wasmerDSNFromEnv). To use another server instead,
+  # remove it and set ARTEX_PG_DSN as an app secret.
+  ARTEX_PG_WASMER_DB: "1"
+  ARTEX_JWT_KEY_DIR: /app/keys
+  ARTEX_SKILL_DIR: /app/skills
+  ARTEX_CONFIG: /app/data/config.json
+  # Agents never run inside this Wasmer instance: there is no Docker, no shell and
+  # no pentest tooling here. "required" keeps the panel up and refuses tasks until
+  # an external artex-runner is reachable (ARTEX_RUNNER_URL / ARTEX_RUNNER_TOKEN,
+  # set as app secrets). Do not change this to "off".
+  ARTEX_SANDBOX: required
+  # The isolation self-test (agent processes under another uid) cannot pass on
+  # WASIX, which has no users. With ARTEX_SANDBOX=required no agent process runs
+  # in this instance, so the check guards nothing here; see docs/wasmer.md.
+  ARTEX_ALLOW_UNISOLATED: "1"
+
+capabilities:
+  memory:
+    limit: 2 GiB
+  database:
+    engine: postgres
+
+# Task files, transcripts and the traffic index; keys apart, as in docker-compose.yml.
+volumes:
+  - name: artex-data
+    mount: /app/data
+  - name: artex-keys
+    mount: /app/keys
+
+# Wasmer's own build tool (Anybuild) sets this mode for every Go app on WASIX,
+# so it is kept here. Wasmer does not document it further; see "Known limits" in
+# docs/wasmer.md for what it may mean for a stateful panel like ARTEX.
+scaling:
+  mode: single_concurrency

@@ -38,7 +38,6 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/lqqyt2423/go-mitmproxy/cert"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
-	_ "modernc.org/sqlite"
 )
 
 const indexSchema = `
@@ -368,7 +367,7 @@ func Open(dir, addr string) (*Traffic, error) {
 	if !strings.ContainsRune(index, '?') {
 		dsn = "file:" + index + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
 	}
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open(sqliteDriver, dsn)
 	if err != nil {
 		return nil, err
 	}
